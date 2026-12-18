@@ -220,7 +220,7 @@ Create one Grafana alert rule:
   - `frontend/Dockerfile`: Multi-stage build (`node:20-alpine` -> `nginx:1.27-alpine`), serving `/app/dist/food-ui/browser` and proxying `/api/` and `/actuator/` to `http://backend:8080`.
 - **Kubernetes Manifests (`k8s/`)**:
   - `k8s/00-namespace.yaml`: `food-ordering` Namespace.
-  - `k8s/01-configmap.yaml`: `food-config` ConfigMap (`SERVER_PORT`, `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `SPRING_DATASOURCE_URL` using Kubernetes Service DNS `mysql`).
+  - `k8s/01-configmap.yaml`: `food-config` ConfigMap (`SERVER_PORT`, `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `SPRING_DATASOURCE_URL` using Kubernetes Service DNS `mysql.food-ordering.svc.cluster.local`).
   - `k8s/02-secret.yaml`: `food-secret` Secret for MySQL and Spring Datasource credentials.
   - `k8s/03-database-pvc.yaml`: `mysql-pvc` PersistentVolumeClaim (`1Gi`, `ReadWriteOnce`).
   - `k8s/04-database.yaml`: MySQL 8.0 Deployment (with `mysqladmin ping` probes & PVC mount) and `mysql` ClusterIP Service.
@@ -244,12 +244,12 @@ Create one Grafana alert rule:
 docker build -t food-ordering-backend:1.0.0 ./backend
 docker build -t food-ordering-frontend:1.0.0 ./frontend
 
-# Tag and push to Docker Hub (replace <dockerhub-username>)
+# Tag and push to Docker Hub
 docker login
-docker tag food-ordering-backend:1.0.0 <dockerhub-username>/food-ordering-backend:1.0.0
-docker tag food-ordering-frontend:1.0.0 <dockerhub-username>/food-ordering-frontend:1.0.0
-docker push <dockerhub-username>/food-ordering-backend:1.0.0
-docker push <dockerhub-username>/food-ordering-frontend:1.0.0
+docker tag food-ordering-backend:1.0.0 divyanshiverma312/food-ordering-backend:1.0.0
+docker tag food-ordering-frontend:1.0.0 divyanshiverma312/food-ordering-frontend:1.0.0
+docker push divyanshiverma312/food-ordering-backend:1.0.0
+docker push divyanshiverma312/food-ordering-frontend:1.0.0
 ```
 
 ### B. Deploy on Kubernetes (Kind)
@@ -329,8 +329,11 @@ curl -X POST http://localhost:30080/api/orders -H "Content-Type: application/jso
 - **Rule Name**: `High 95th Percentile HTTP Latency`
 - **Condition**: `histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket[5m]))) > 1` **AND** `sum(rate(http_server_requests_seconds_count[5m])) > 0.01` for `2m` (evaluation interval `30s`).
 - **False-Alert Prevention**: The minimum-traffic condition (`rate > 0.01 req/s`) combined with `noDataState: OK` ensures no false alerts fire when there is no traffic or `NaN` histogram output.
-- **Controlled Latency Test**:
+- **Controlled Latency Test (sustained >2 minutes to reach `Firing`)**:
   ```bash
-  # Generate >1s latency requests to trigger the alert
-  for i in $(seq 1 20); do curl -s "http://localhost:30080/api/menu?delayMs=1500" > /dev/null; done
+  # Generate sustained >1s latency requests for ~160s to breach the 2m alert threshold
+  end=$((SECONDS+160))
+  while [ $SECONDS -lt $end ]; do
+    curl -s "http://localhost:30080/api/menu?delayMs=1500" > /dev/null
+  done
   ```
